@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NameCanvas: turn your name into art</title>
+<meta name="claude:search" content="Two name toys: a letter-creature pet you feed with hearts, and a photo effect maker that redraws your picture as a moving mosaic of the letters in your name and hearts. You add a photo, type a name, tap an eye to make it wink, and save an image or short video.">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+*{box-sizing:inherit}
+body{margin:0;background:#000;color:#fff;font:500 16px "Baloo 2",system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px;text-align:center}
+h1{font-weight:800;font-size:2rem;margin:0}
+p{margin:4px 0 12px;color:#aaa}
+canvas{display:block;max-width:100%;max-height:70vh;margin:0 auto 14px;border-radius:12px;background:#000;touch-action:pan-y}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:10px}
+input[type=text],select,button,label.btn{font:inherit;padding:8px 16px;border-radius:99px;border:2px solid #fff;background:transparent;color:#fff}
+input[type=text]{flex:1;min-width:150px}
+select{background:#000}
+button,label.btn{cursor:pointer}
+label.btn{background:#fff;color:#000;font-weight:800}
+footer{margin:24px 0 8px;font-size:.9rem;color:#aaa}footer a{color:#fff}
+button[aria-pressed=true]{background:#fff;color:#000}
+:focus-visible,label.btn:focus-within{outline:3px solid #888;outline-offset:2px}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+</style>
+</head>
+<body>
+<main>
+<nav class="row"><button id="b1" aria-pressed="true">Name Portrait</button><button id="b2" aria-pressed="false">Name Pet</button></nav>
+<section id="t1">
+<h1>Name Portrait</h1>
+<p>Your face, sketched in your name.</p>
+<canvas id="c" width="600" height="700" role="img" aria-label="Animated portrait made of letters and hearts"></canvas>
+<div class="row">
+<input type="text" id="name" placeholder="Type your name here" maxlength="20" aria-label="Name">
+<label class="btn">Choose photo<input type="file" id="file" accept="image/*" multiple></label>
+</div>
+<div class="row">
+<select id="mode" aria-label="Style"><option value="both">Letters and hearts</option><option value="name">Letters only</option><option value="heart">Hearts only</option></select>
+<select id="look" aria-label="Drawing"><option value="shade">Clear portrait</option><option value="line">Pencil sketch</option></select>
+</div>
+<div class="row">
+<input type="text" id="secret" placeholder="Hidden message (optional)" maxlength="40" aria-label="Secret message"><button id="reveal">Reveal message</button>
+</div>
+<div class="row">
+<button id="play">Hear my face 🎵</button><button id="wink">Wink 😉</button><label>Eye size <input type="range" id="eye" min="18" max="70" value="34"></label>
+</div>
+<div class="row">
+<button id="again">Replay</button><button id="png">Save picture</button><button id="vid">Save video</button>
+</div>
+<p id="msg" aria-live="polite">Choose one photo, or several to watch one turn into the next. Tap an eye to make it wink.</p>
+</section>
+<section id="t2" hidden>
+<h1>Name Pet</h1>
+<p>Every name hatches a different creature.</p>
+<div class="row"><input type="text" id="pname" placeholder="Type your name here" maxlength="16" aria-label="Pet name"><button id="hatch">Hatch</button></div>
+<canvas id="pet" width="600" height="700" role="img" aria-label="A creature made of the letters of a name"></canvas>
+<p id="trait" aria-live="polite"></p>
+</section>
+<footer><a href="https://github.com/tarunrevers/namecanvas" target="_blank" rel="noopener">★ Star NameCanvas on GitHub</a> · open source, MIT licence</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),g=c.getContext('2d');
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let parts=[],img=null,start=0,px=-999,py=-999,cache={},eye=null,winkAt=0,photos=[],idx=0,show=false,mix=0;
+const CELL=6;
+function glyphs(){
+  const n=$('name').value.replace(/\s/g,'').toUpperCase()||'YOURNAME';
+  const l=window.Intl&&Intl.Segmenter?[...new Intl.Segmenter().segment(n)].map(s=>s.segment):[...n];
+  const m=$('mode').value;
+  return m==='name'?l:m==='heart'?['\u2665\uFE0E']:[...l,'\u2665\uFE0E'];
+}
+function sprite(ch){
+  if(!cache[ch]){
+    const t=document.createElement('canvas');t.width=t.height=24;
+    const x=t.getContext('2d');
+    x.font='800 23px "Baloo 2",sans-serif';x.textAlign='center';x.textBaseline='middle';
+    x.fillStyle='#fff';x.fillText(ch,12,13);cache[ch]=t;
+  }
+  return cache[ch];
+}
+function demo(x,n,m){
+  x.scale(n/100,m/117);x.fillStyle='#bbb';
+  x.beginPath();x.ellipse(50,58,36,46,0,0,7);x.fill();
+  x.fillStyle=x.strokeStyle='#000';x.lineWidth=4;x.lineCap='round';
+  for(const e of[36,64]){x.beginPath();x.ellipse(e,48,6,5,0,0,7);x.fill();}
+  x.beginPath();x.arc(50,66,18,.4,2.74);x.stroke();
+}
+function build(){
+  const w=600,h=photos.length>1?750:img?Math.round(Math.min(900,Math.max(400,600*img.height/img.width))):700;
+  c.width=w;c.height=h;
+  const n=Math.floor(w/CELL),m=Math.floor(h/CELL);
+  const t=document.createElement('canvas');t.width=n;t.height=m;
+  const x=t.getContext('2d',{willReadFrequently:true});
+  x.fillStyle='#000';x.fillRect(0,0,n,m);
+  if(img){
+    const k=Math.max(n/img.width,m/img.height);
+    x.drawImage(img,(n-img.width*k)/2,(m-img.height*k)/2,img.width*k,img.height*k);
+  }else{demo(x,n,m);eye={x:216,y:287};}
+  const d=x.getImageData(0,0,n,m).data;
+  const L=new Float32Array(n*m);
+  for(let i=0;i<L.length;i++)L[i]=.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2];
+  const sorted=[...L].sort((p,q)=>p-q),lo=sorted[L.length*.03|0],hi=Math.max(lo+1,sorted[L.length*.97|0]);
+  const at=(q,r)=>L[Math.min(m-1,Math.max(0,r))*n+Math.min(n-1,Math.max(0,q))];
+  const G=glyphs(),line=$('look').value==='line';
+  const old=parts;parts=[];cache={};let i=0;
+  for(let r=0;r<m;r++)for(let q=0;q<n;q++){
+    let v;
+    if(line){
+      v=Math.hypot(at(q+1,r)-at(q-1,r),at(q,r+1)-at(q,r-1))/(hi-lo)*2.6;
+    }else{
+      const near=(at(q-1,r)+at(q+1,r)+at(q,r-1)+at(q,r+1))/4;
+      v=Math.pow(Math.max(0,(at(q,r)+(at(q,r)-near)*1.2-lo)/(hi-lo)),1.35);
+    }
+    v=Math.min(1,v);
+    if(v<(line?.22:.09))continue;
+    parts.push({x:q*CELL+CELL/2,y:r*CELL+CELL/2,sx:old.length?old[parts.length%old.length].x:Math.random()*w,sy:old.length?old[parts.length%old.length].y:Math.random()*h,
+      wait:r/m*1800+Math.random()*300,a:.25+.75*v,z:CELL*(.95+.55*v),s:sprite(G[i++%G.length])});
+  }
+  start=performance.now();
+  if(show)aim();
+}
+function aim(){
+  const n=100,m=Math.round(100*c.height/c.width),t=document.createElement('canvas');t.width=n;t.height=m;
+  const x=t.getContext('2d',{willReadFrequently:true});
+  const words=($('secret').value.trim()||$('name').value||'HELLO').toUpperCase().split(/\s+/);
+  x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='800 30px "Baloo 2",sans-serif';
+  const size=Math.min(30,30*90/Math.max(...words.map(v=>x.measureText(v).width)),m*.8/words.length);
+  x.font='800 '+size+'px "Baloo 2",sans-serif';
+  words.forEach((v,k)=>x.fillText(v,n/2,m/2+(k-(words.length-1)/2)*size));
+  const d=x.getImageData(0,0,n,m).data,pts=[];
+  for(let k=0;k<n*m;k++)if(d[k*4+3]>128)pts.push([(k%n)*6+3,(k/n|0)*6+3]);
+  parts.forEach((p,k)=>{const q=pts[k%pts.length]||[p.x,p.y];p.tx=q[0]+Math.random()*4-2;p.ty=q[1]+Math.random()*4-2;});
+}
+function frame(now){
+  if($('t1').hidden){requestAnimationFrame(frame);return;}
+  g.globalAlpha=1;g.fillStyle='#000';g.fillRect(0,0,c.width,c.height);
+  const R=+$('eye').value,age=now-winkAt;
+  const shut=eye&&age>0&&age<700?Math.min(1,Math.sin(Math.PI*age/700)*1.6):0;
+  mix+=((show?1:0)-mix)*.06;
+  const t=(now-playAt)/6000,bar=t>=0&&t<1?t*c.width:-99;
+  for(const p of parts){
+    let e=still?1:Math.min(1,Math.max(0,(now-start-p.wait)/900));
+    if(!e)continue;
+    e=1-Math.pow(1-e,3);
+    let x=p.sx+(p.x-p.sx)*e,y=p.sy+(p.y-p.sy)*e,a=p.a;
+    if(!still){
+      x+=Math.sin(now/700+p.y/40)*.7;y+=Math.cos(now/800+p.x/35)*.7;
+      const dx=x-px,dy=y-py,dist=Math.hypot(dx,dy);
+      if(dist<60&&dist>0){x+=dx/dist*(60-dist)*.6;y+=dy/dist*(60-dist)*.6;}
+    }
+    if(shut){
+      const u=(p.x-eye.x)/R,v=(p.y-eye.y)/(R*.65),q=u*u+v*v;
+      if(q<1){y+=(eye.y+R*.22*(1-u*u)-y)*shut;a=Math.min(1,a*(1-shut*.5));}
+    }
+    if(mix>.001){x+=(p.tx-x)*mix;y+=(p.ty-y)*mix;a+=(1-a)*mix;}
+    const hit=Math.max(0,1-Math.abs(p.x-bar)/30),z=p.z*(1+hit*.9);
+    g.globalAlpha=Math.min(1,a+hit*.5);g.drawImage(p.s,x-z/2,y-z/2-hit*5,z,z);
+  }
+  if(shut&&mix<.1){
+    g.globalAlpha=shut;g.strokeStyle='#fff';g.lineWidth=5;g.lineCap='round';
+    g.beginPath();g.moveTo(eye.x-R,eye.y);g.quadraticCurveTo(eye.x,eye.y+R*.55,eye.x+R,eye.y);g.stroke();
+  }
+  if(eye&&age>0&&age<1800){
+    g.globalAlpha=1-age/1800;g.fillStyle='#fff';g.font='44px sans-serif';
+    g.fillText('\u2665\uFE0E',eye.x+R+age/30,eye.y-age/12);
+  }
+  if(eye&&!still&&age>4500&&now-start>4000)winkAt=now;
+  requestAnimationFrame(frame);
+}
+function wink(){
+  if(!eye){say('Tap one eye on the portrait first.');return;}
+  winkAt=performance.now();
+}
+c.onclick=e=>{
+  const b=c.getBoundingClientRect();
+  eye={x:(e.clientX-b.left)*c.width/b.width,y:(e.clientY-b.top)*c.height/b.height};
+  if(img)img.eye=eye;
+  wink();say('Wink set. Move the Eye size slider if it looks too big or small.');
+};
+$('wink').onclick=wink;
+let ac=null,out=null,playAt=-1e9,voices=[];
+function audio(){
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!A)return null;
+  if(!ac){ac=new A();out=ac.createGain();out.connect(ac.destination);}
+  ac.resume();return ac;
+}
+function playFace(){
+  if(!audio()){say('This browser cannot play sound.');return;}
+  reveal(false);
+  voices.forEach(o=>{try{o.stop();}catch(e){}});voices=[];
+  const name=[...($('name').value.replace(/\s/g,'').toUpperCase()||'YOURNAME')];
+  const scale=[0,2,4,7,9,12,14,16,19,21],steps=24;
+  const sum=Array(steps).fill(0),high=Array(steps).fill(0);
+  for(const p of parts){
+    const k=Math.min(steps-1,p.x/c.width*steps|0);
+    sum[k]+=p.a;high[k]+=p.a*(1-p.y/c.height);
+  }
+  const top=Math.max(1,...sum);
+  sum.forEach((v,k)=>{
+    if(!v)return;
+    const note=scale[(name[k%name.length].codePointAt(0)+Math.round(high[k]/v*12))%scale.length];
+    const at=ac.currentTime+k*6/steps,o=ac.createOscillator(),vol=ac.createGain();
+    o.type='triangle';o.frequency.value=261.6*Math.pow(2,note/12);
+    vol.gain.setValueAtTime(.001,at);vol.gain.exponentialRampToValueAtTime(.05+.25*v/top,at+.02);vol.gain.exponentialRampToValueAtTime(.001,at+.6);
+    o.connect(vol);vol.connect(out);o.start(at);o.stop(at+.65);voices.push(o);
+  });
+  playAt=performance.now();say('Playing your face, left to right.');
+}
+$('play').onclick=playFace;
+function reveal(on){show=on;if(on)aim();$('reveal').textContent=on?'Show photo':'Reveal message';}
+$('reveal').onclick=()=>reveal(!show);
+$('secret').onchange=()=>{if(show)aim();};
+setInterval(()=>{
+  if(photos.length<2||show)return;
+  idx=(idx+1)%photos.length;img=photos[idx];eye=img.eye||null;build();
+},6000);
+c.onpointermove=c.onpointerdown=e=>{const b=c.getBoundingClientRect();px=(e.clientX-b.left)*c.width/b.width;py=(e.clientY-b.top)*c.height/b.height;};
+c.onpointerleave=c.onpointerup=c.onpointercancel=()=>{px=py=-999;};
+const say=t=>$('msg').textContent=t;
+$('file').onchange=e=>{
+  const files=[...e.target.files].slice(0,5);if(!files.length)return;
+  Promise.all(files.map(f=>new Promise((ok,no)=>{
+    const url=URL.createObjectURL(f),i=new Image();
+    i.onload=()=>{URL.revokeObjectURL(url);ok(i);};i.onerror=no;i.src=url;
+  }))).then(list=>{
+    photos=list;idx=0;img=list[0];eye=null;reveal(false);build();say('Now tap one eye to make it wink.');
+  }).catch(()=>say('A file could not be opened. Choose JPG or PNG photos.'));
+};
+$('name').onchange=$('mode').onchange=$('look').onchange=$('again').onclick=build;
+const dl=window.claude&&claude.use?claude.use('downloads'):null;
+async function save(data,filename){
+  try{
+    const d=await dl;
+    if(d)await d.save({filename,data});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();}
+    say('Saved '+filename);
+  }catch(e){say('The file was not saved. Try the button again.');}
+}
+$('png').onclick=()=>c.toBlob(b=>save(b,'name-portrait.png'));
+function stream(){
+  const s=c.captureStream(30);
+  if(audio()){const d=ac.createMediaStreamDestination();out.connect(d);s.addTrack(d.stream.getAudioTracks()[0]);}
+  return s;
+}
+$('vid').onclick=()=>{
+  if(!c.captureStream||!window.MediaRecorder){say('This browser cannot record video. Use screen recording instead.');return;}
+  try{
+    const rec=new MediaRecorder(stream()),chunks=[];
+    rec.ondataavailable=e=>chunks.push(e.data);
+    rec.onstop=()=>{
+      $('vid').disabled=false;
+      const type=rec.mimeType.includes('mp4')?'mp4':'webm';
+      save(new Blob(chunks,{type:'video/'+type}),'name-portrait.'+type);
+    };
+    reveal(false);build();if(eye)winkAt=performance.now()+2500;rec.start();setTimeout(playFace,500);setTimeout(()=>reveal(true),6800);$('vid').disabled=true;say('Recording about 10 seconds…');
+    setTimeout(()=>{rec.stop();reveal(false);},9500);
+  }catch(e){$('vid').disabled=false;say('Recording did not start. Use screen recording instead.');}
+};
+build();requestAnimationFrame(frame);
+document.fonts&&document.fonts.load('800 22px "Baloo 2"').then(build);
+</script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),c=$('pet'),g=c.getContext('2d');
+let body,L,food=[],aim=null,speed,wig,leg,mood,x=300,y=350,dir=0,eaten=0;
+function hatch(){
+  const n=$('pname').value.replace(/\s/g,'').toUpperCase()||'YOURNAME';
+  L=[...n];let h=7;for(const ch of L)h=(h*31+ch.codePointAt(0))>>>0;
+  speed=1.5+h%4*.6;wig=.15+(h>>3)%5*.09;leg=18+(h>>6)%5*9;
+  mood=['shy','greedy','sleepy','playful','curious','dramatic'][h%6];
+  if(mood==='sleepy')speed*=.6;
+  body=Array.from({length:Math.max(6,L.length*2)},()=>({x,y}));
+  food=[];eaten=0;tell();
+}
+function tell(){$('trait').textContent=`${L.join('')} is ${mood} and has eaten ${eaten} hearts. Drag to lead it, tap to drop a heart.`;}
+function draw(t){
+  requestAnimationFrame(draw);
+  if($('t2').hidden)return;
+  g.fillStyle='#000';g.fillRect(0,0,600,700);
+  const goal=food[0]||aim||{x:300+220*Math.sin(t/2300),y:350+260*Math.sin(t/1700)};
+  const dx=goal.x-x,dy=goal.y-y,dist=Math.hypot(dx,dy);
+  let turn=Math.atan2(dy,dx)-dir;
+  if(mood==='shy'&&aim&&!food[0])turn+=Math.PI;
+  turn=Math.atan2(Math.sin(turn),Math.cos(turn));
+  dir+=turn*.07;
+  const v=dist<20&&!food[0]?0:speed*(food[0]&&mood==='greedy'?2:1);
+  x+=Math.cos(dir+Math.sin(t/150)*wig)*v;y+=Math.sin(dir+Math.sin(t/150)*wig)*v;
+  x=Math.max(20,Math.min(580,x));y=Math.max(20,Math.min(680,y));
+  if(food[0]&&dist<30){food.shift();eaten++;if(body.length<50)body.push({...body[body.length-1]});tell();}
+  body[0]={x,y};
+  for(let i=1;i<body.length;i++){
+    const a=body[i-1],b=body[i],d=Math.hypot(b.x-a.x,b.y-a.y)||1;
+    if(d>20){b.x=a.x+(b.x-a.x)*20/d;b.y=a.y+(b.y-a.y)*20/d;}
+  }
+  g.fillStyle=g.strokeStyle='#fff';g.textAlign='center';g.textBaseline='middle';
+  for(let i=body.length-1;i>0;i--){
+    const s=body[i],p=body[i-1],a=Math.atan2(p.y-s.y,p.x-s.x),size=Math.max(14,36-i*.7);
+    if(i%2)for(const side of[-1,1]){
+      const q=a+side*(1.57+Math.sin(t/110+i)*.5),ex=s.x+Math.cos(q)*leg,ey=s.y+Math.sin(q)*leg;
+      g.lineWidth=2;g.beginPath();g.moveTo(s.x,s.y);g.lineTo(ex,ey);g.stroke();
+      g.font='14px sans-serif';g.fillText('\u2665\uFE0E',ex,ey);
+    }
+    g.font=`800 ${size}px "Baloo 2",sans-serif`;g.fillText(L[(i-1)%L.length],s.x,s.y);
+  }
+  g.beginPath();g.arc(x,y,24,0,7);g.fill();
+  g.fillStyle='#000';
+  for(const side of[-1,1]){
+    g.beginPath();g.ellipse(x+Math.cos(dir+side*.6)*13,y+Math.sin(dir+side*.6)*13,5,t%3500<150?1:5,0,0,7);g.fill();
+  }
+  g.fillStyle='#fff';g.font='30px sans-serif';
+  for(const f of food)g.fillText('\u2665\uFE0E',f.x,f.y);
+}
+const pos=e=>{const b=c.getBoundingClientRect();return{x:(e.clientX-b.left)*600/b.width,y:(e.clientY-b.top)*700/b.height};};
+c.onpointermove=e=>aim=pos(e);
+c.onpointerleave=c.onpointercancel=()=>aim=null;
+c.onclick=e=>{if(food.length<8)food.push(pos(e));};
+$('hatch').onclick=$('pname').onchange=hatch;
+function tab(two){
+  $('t1').hidden=two;$('t2').hidden=!two;
+  $('b1').setAttribute('aria-pressed',!two);$('b2').setAttribute('aria-pressed',two);
+}
+$('b1').onclick=()=>{tab(false);location.hash='portrait';};
+$('b2').onclick=()=>{tab(true);location.hash='pet';};
+onhashchange=()=>tab(location.hash==='#pet');
+tab(location.hash==='#pet');hatch();requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
